@@ -14,6 +14,9 @@
 		"files": ["lib/*.mjs"],
 		"rules": {"no-console": "error"}
 	},{
+		"files": ["lib/text.mjs"],
+		"rules": {"no-console": 0}
+	},{
 		"files": ["lib/{dom,misc,shell}.mjs"],
 		"rules": {"brace-style": 0}
 	},{
@@ -40,5 +43,8 @@
 	},{
 		"files": ["test/misc.mjs"],
 		"rules": {"comma-spacing": 0}
+	},{
+		"files": ["test/text.mjs"],
+		"rules": {"no-global-assign": ["error", {"exceptions": ["console"]}]}
 	}]
 }

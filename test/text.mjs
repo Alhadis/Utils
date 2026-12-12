@@ -1448,6 +1448,289 @@ describe("Text-related functions", () => {
 		});
 	});
 	
+	describe("parseJSON()", () => {
+		const {parseJSON} = utils;
+		const RS = "\x1E";
+		const mime = {
+			__proto__: null,
+			json:    "application/json",
+			jsonc:   "application/jsonc",
+			jsonseq: "application/json-seq",
+			ldjson:  [
+				"application/jsonl",
+				"application/jsonlines",
+				"application/json-lines",
+				"application/ndjson",
+				"application/x-ndjson",
+			],
+		};
+
+		let cons = null;
+		let warn = null;
+		let warnings = [];
+		beforeEach("Saving reference to console methods", () => {
+			warnings = [];
+			warn = console.warn;
+			console.warn = (...msg) => warnings.push(msg);
+			cons = console;
+		});
+		afterEach("Restoring console methods", () => {
+			if(cons){
+				console = cons;
+				cons = undefined;
+			}
+			console.warn = warn;
+		});
+
+		describe("Formats", () => {
+			describe("JSON", () => {
+				it("parses simple objects",     () => expect(parseJSON('{"foo": false}'))    .to.eql({foo: false}));
+				it("parses array values",       () => expect(parseJSON('{"bar": [1, 2, 3]}')).to.eql({bar: [1, 2, 3]}));
+				it("parses array objects",      () => expect(parseJSON('[1, true, "end"]'))  .to.eql([1, true, "end"]));
+				it("parses empty objects",      () => expect(parseJSON("{}"))                .to.eql({}));
+				it("parses empty arrays",       () => expect(parseJSON("[]"))                .to.eql([]));
+				it("parses top-level strings",  () => expect(parseJSON('"a\\nz"'))           .to.eql("a\nz"));
+				it("parses top-level nulls",    () => expect(parseJSON("null"))              .to.be.null);
+				it("parses top-level booleans", () => {
+					expect(parseJSON("false")).to.be.false;
+					expect(parseJSON("true")) .to.be.true;
+				});
+			});
+
+			describe("JSON sequences", () => {
+				it("parses octet strings delimited by separators", () => {
+					expect(parseJSON(RS + '"Foo"' + RS + '"Bar"', mime.jsonseq)).to.eql(["Foo", "Bar"]);
+					expect(parseJSON(RS + '{"Foo": 1, "Bar": 2}', mime.jsonseq)).to.eql([{Foo: 1, Bar: 2}]);
+				});
+				it("throws an error if input doesn't start with separator", () => {
+					const fn = () => parseJSON('"Foo"', mime.jsonseq);
+					expect(fn).to.throw(SyntaxError, "JSON sequences must begin with record seperator");
+				});
+				it("strips byte-order-marks before parsing", () =>
+					expect(parseJSON("\uFEFF" + RS + '["Foo"]', mime.jsonseq)).to.eql([["Foo"]]));
+			});
+
+			describe("JSON with comments", () => {
+				it("ignores C++-style line comments", () => {
+					expect(parseJSON(`{
+						// This is a comment
+						"foo": true
+					}`, mime.jsonc)).to.eql({foo: true});
+					expect(parseJSON(`{
+						"bar": false, // This is another comment
+						"baz": true
+					}`, mime.jsonc)).to.eql({bar: false, baz: true});
+				});
+
+				it("ignores C-style block comments", () => {
+					expect(parseJSON(`{
+						/*
+							This is a block comment.
+						*/
+						"no": "shit"
+					}`, mime.jsonc)).to.eql({no: "shit"});
+					expect(parseJSON("/* Top-level comment */[1, 2, {}]",            mime.jsonc)).to.eql([1, 2, {}]);
+					expect(parseJSON("[/*Block comment*/1/*And another*/,2/*End*/]", mime.jsonc)).to.eql([1, 2]);
+				});
+
+				it("doesn't ignore line comments in quoted strings", () => {
+					expect(parseJSON('{"foo // Comment": true} // Actual comment', mime.jsonc)).to.eql({"foo // Comment": true});
+					expect(parseJSON('{"bar // ": "// Comment"}',                  mime.jsonc)).to.eql({"bar // ": "// Comment"});
+				});
+
+				it("doesn't ignore block comments in quoted strings", () => expect(parseJSON(`{
+					"foo": "bar",
+					"Foo /* Block comment */ Bar": "Foo /* Block comment */ Bar", /* Block comment */
+					"Line // Comment": "Line // Comment", // Line comment
+					"Trailing, ] commas, }": false,
+					"object": {
+						"one":/* Embedded comment */1,
+						"two": 2,
+					},
+				}`.trim(), mime.jsonc)).to.eql({
+					foo: "bar",
+					"Foo /* Block comment */ Bar": "Foo /* Block comment */ Bar",
+					"Line // Comment": "Line // Comment",
+					"Trailing, ] commas, }": false,
+					object: {
+						one: 1,
+						two: 2,
+					},
+				}));
+
+				describe("JSONC modelines", () => {
+					const input1 = '// -*- jsonc -*-\n{\n\t"foo": "bar",\n\t// Comment\n}\n';
+					const input2 = "/* -*- jsonc -*- */\n[true, [1, 2, 3]]\n";
+					it("recognises them in JSON", () => {
+						expect(parseJSON(input1, mime.json)).to.eql({foo: "bar"});
+						expect(parseJSON(input2, mime.json)).to.eql([true, [1, 2, 3]]);
+					});
+					it("recognises them in JSONC", () => {
+						expect(parseJSON(input1, mime.jsonc)).to.eql({foo: "bar"});
+						expect(parseJSON(input2, mime.jsonc)).to.eql([true, [1, 2, 3]]);
+					});
+					it("doesn't recognise them in LDJSON", () => {
+						for(const type of mime.ldjson){
+							expect(() => parseJSON(input1, type)).to.throw(SyntaxError, "Invalid JSON record");
+							expect(() => parseJSON(input2, type)).to.throw(SyntaxError, "Invalid JSON record");
+						}
+					});
+				});
+			});
+		
+			describe("Line-delimited JSON", () => {
+				it("parses each line as a seperate JSON record", () => {
+					const input = '{"foo": [1, 2, 3]}\n{"bar": [4, 5, 6]}';
+					expect(parseJSON(input, mime.ldjson[0])).to.eql([
+						{foo: [1, 2, 3]},
+						{bar: [4, 5, 6]},
+					]);
+				});
+				it("ignores blank lines between records", () => {
+					const input = '{"foo": 1}\n\n{"bar": 2}';
+					expect(parseJSON(input, mime.ldjson[1])).to.eql([{foo: 1}, {bar: 2}]);
+				});
+				it("requires each JSON record to be contained on one line", () => {
+					const input = '["foo",\n"bar"]';
+					const fn = () => parseJSON(input, mime.ldjson[0]);
+					expect(parseJSON(input)).to.eql(["foo", "bar"]);
+					expect(fn).to.throw(SyntaxError, "Invalid JSON record");
+				});
+				it("stores the line-numbers on syntax error objects", () => {
+					const fn = () => parseJSON('["foo",\nbar]', mime.ldjson[0]);
+					expect(fn).to.throw(SyntaxError, "Invalid JSON record").with.property("lineNumber", 1);
+				});
+			});
+		
+			describe("Padded JSON data", () => {
+				let oldGlobal, called;
+				beforeEach("Resetting state", () => called = false);
+				afterEach("Restoring console global", () => {
+					if(cons){
+						globalThis.console = cons;
+						cons = undefined;
+					}
+				});
+				before("Defining global callback method", () => {
+					// Do our due dilligence and avoid overwriting existing globals
+					if("function" === globalThis.jsonpCallback)
+						oldGlobal = Object.getOwnPropertyDescriptor(globalThis, "jsonpCallback") || globalThis.jsonpCallback;
+					Object.defineProperty(globalThis, "jsonpCallback", {
+						configurable: true,
+						get(){
+							called = true;
+							return () => called = "Shouldn't happen";
+						},
+					});
+				});
+				after("Removing global callback method", () => {
+					delete globalThis.jsonpCallback;
+					"function" === typeof oldGlobal
+						? globalThis.jsonpCallback = oldGlobal
+						: oldGlobal && Object.defineProperty(globalThis, "jsonpCallback", oldGlobal);
+				});
+
+				it("parses padded JSON data", () => {
+					let data, calls = 0;
+					const callback = "wrapperFunc";
+					const context  = {[callback](arg){ ++calls; return data = arg; }};
+					const expected = Object.freeze(Object.defineProperty({__proto__: null,
+						json: {foo: 1, bar: [true]},
+						[Symbol.toStringTag]: callback,
+						[callback](){ return context[callback](this.json); },
+					}, callback, {enumerable: false}));
+					const result = parseJSON('wrapperFunc({"foo": 1, "bar": [true]});', mime.json, context);
+					expect(result).to.eql(expected).and.respondTo(callback);
+					expect(result[callback]).to.have.lengthOf(0);
+					expect(data).to.be.undefined;
+					expect(calls).to.equal(0);
+					expect(result[callback]()).to.eql(result.json);
+					expect(data).to.eql(result.json);
+					expect(calls).to.equal(1);
+				});
+				it("doesn't require semicolons", () => {
+					const expected = {__proto__: null, json: {bar: 1}, [Symbol.toStringTag]: "foo"};
+					expect(parseJSON('foo({"bar": 1})', mime.json, {foo(){}})).to.eql(expected);
+				});
+				it("searches globalThis for callbacks by default", () => {
+					expect(called).to.be.false;
+					parseJSON('jsonpCallback({"foo": 20});');
+					expect(called).to.be.true;
+				});
+				it("warns when callback names a non-existent function", () => {
+					expect(warnings).to.eql([]);
+					parseJSON('noSuch_Animal({"foo": 2});');
+					expect(warnings).to.eql([["Named callback is not a function", undefined]]);
+				});
+				it("suppresses warnings when `quiet` parameter is set", () => {
+					expect(warnings).to.eql([]);
+					parseJSON('noSuch_Animal({"foo": 2});', mime.json, globalThis, true);
+					expect(warnings).to.eql([]);
+				});
+				it("degrades gracefully when WHATWG Console is unavailable", () => {
+					expect(globalThis).to.have.property("console").that.is.a("console").that.includes.keys(["log", "warn"]);
+					expect(warnings).to.eql([]);
+					globalThis.console = null;
+					expect(parseJSON('noSuch_Animal({"foo": 20});')).to.eql(Object.freeze({
+						__proto__: null,
+						json: {foo: 20},
+						[Symbol.toStringTag]: "noSuch_Animal",
+					}));
+					expect(warnings).to.eql([]);
+				});
+			});
+		});
+		
+		describe("Input normalisation", () => {
+			it("concatenates iterable, non-string values", () => {
+				const input = [...'"Letters"'];
+				expect(parseJSON(input, mime.json))   .to.eql("Letters");
+				expect(parseJSON(input, mime.jsonc))  .to.eql("Letters");
+				expect(parseJSON(input, mime.jsonld)) .to.eql("Letters");
+				input.unshift(RS);
+				expect(parseJSON(input, mime.jsonseq)).to.eql(["Letters"]);
+			});
+			it("stringifies non-iterable, non-string values", () => {
+				let calls = 0;
+				const foo = {toString(){ ++calls; return '["Foo"]'; }};
+				const bar = {toString(){ ++calls; return '["Bar"]'; }};
+				expect(parseJSON(foo, mime.json)).to.eql(["Foo"]); expect(calls).to.equal(1);
+				expect(parseJSON(bar, mime.json)).to.eql(["Bar"]); expect(calls).to.equal(2);
+			});
+			it("prepends `application/` to partial MIME types", () => {
+				expect(warnings).to.eql([]);
+				expect(parseJSON('{"foo": 1}',            "json"))    .to.eql({foo: 1});
+				expect(parseJSON("// Comment\n[true]",    "jsonc"))   .to.eql([true]);
+				expect(parseJSON(RS + "[1]" + RS + "[2]", "json-seq")).to.eql([[1], [2]]);
+				expect(parseJSON('["first"]\n["second"]', "jsonl"))   .to.eql([["first"], ["second"]]);
+				const msg = "Fixing incomplete MIME content-type: ";
+				expect(warnings).to.eql([
+					[msg + "json"],
+					[msg + "jsonc"],
+					[msg + "json-seq"],
+					[msg + "jsonl"],
+				]);
+			});
+			it("strips XSSI inhibitor strings", () => {
+				const xssiTests = [
+					")]}'\n", ")]}',\n",
+					"for(;;)",  "for(;;);",  "for (;;)",  "for (;;);",
+					"while(1)", "while(1);", "while (1)", "while (1);",
+				];
+				expect(warnings).to.eql([]);
+				let count = 0;
+				for(const xssi of xssiTests){
+					const input = xssi + '{"foo": 1, "bar": [true]}';
+					const error = `Expected '${input}' to parse as #{exp} (got: #{act})`;
+					expect(parseJSON(input), error).to.eql({foo: 1, bar: [true]});
+					expect(warnings).to.have.lengthOf(++count);
+					const warning = "Stripped '%s' from beginning of JSON source";
+					expect(warnings[warnings.length - 1]).to.eql([warning, xssi]);
+				}
+			});
+		});
+	});
+	
 	describe("parsePrimitive()", () => {
 		const {parsePrimitive} = utils;
 		const parse = (input, expected, at) => expect(parsePrimitive(input, at)).to.eql(expected);
