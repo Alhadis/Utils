@@ -113,7 +113,7 @@ describe("Shell-specific functions", () => {
 						const data = process.stdin.read();
 						null === data ? console.log(toHex(stdin).join(" ")) : stdin.push(...data);
 					});
-				}).toString().replace(/^.*?=>\s*{|}$/g, "").replace(/[\n\t]+/g, "");
+				}).toString().replace(/^.*?=>\s*\{|\}$/g, "").replace(/[\n\t]+/g, "");
 				expect(await exec("node", ["-e", read], "😂", {encoding: ["", "base64"]})).to.eql({
 					stdout: "RjAgOUYgOTggODIK",
 					stderr: "",

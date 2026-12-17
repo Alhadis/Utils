@@ -1,15 +1,15 @@
 {
 	"extends": "@alhadis",
 	"ignorePatterns": ["coverage/*"],
+	"rules": {
+		"logical-assignment-operators": 0
+	},
 	"overrides": [{
 		"files": ["lib/{binary,text}.mjs"],
 		"rules": {"multiline-ternary": 0}
 	},{
 		"files": ["lib/math.mjs"],
 		"rules": {"eqeqeq": 0}
-	},{
-		"files": ["lib/misc.mjs"],
-		"rules": {"spaced-comment": ["error", "always", {"markers": ["@cc_on"]}]}
 	},{
 		"files": ["lib/*.mjs"],
 		"rules": {"no-console": "error"}
@@ -29,6 +29,17 @@
 		"files": ["test/fixtures/ints/run-tests.mjs"],
 		"rules": {"import/no-unresolved": 0}
 	},{
+		"files": ["test/browser/hacks.mjs"],
+		"globals": {
+			"Mocha": "readonly",
+			"mocha": "readonly",
+			"chai": "readonly"
+		},
+		"rules": {
+			"promise/prefer-await-to-then": 0,
+			"promise/no-nesting": 0
+		}
+	},{
 		"files": ["test/browser/helpers.mjs"],
 		"rules": {"no-debugger": 0}
 	},{
@@ -43,6 +54,12 @@
 	},{
 		"files": ["test/misc.mjs"],
 		"rules": {"comma-spacing": 0}
+	},{
+		"files": ["test/{misc,shell}.mjs", "test/fixtures/stdin.mjs"],
+		"rules": {
+			"promise/prefer-await-to-then": 0,
+			"promise/catch-or-return": 0
+		}
 	},{
 		"files": ["test/text.mjs"],
 		"rules": {"no-global-assign": ["error", {"exceptions": ["console"]}]}

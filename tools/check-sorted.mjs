@@ -6,7 +6,7 @@ import {join} from "path";
 import {tmpdir} from "os";
 
 const tmpFile = join(tmpdir(), sha1(process.getuid() + process.cwd()) + "-sorted.txt");
-export const NAMED_EXPORT = /^\s*export\s+(?:class|const|(?:async\s+)?function(?:\s*\*\s*)?|let|var)(?:(?<=\*)|\s+)(\w+)/gm;
+export const NAMED_EXPORT = /^[ \t]*export\s+(?:class|const|(?:async\s+)?function(?:\s*\*)?|let|var)(?:(?<=\*)\s*|\s+)(\w+)/gm;
 
 (async () => {
 	let diff, errors = 0;
@@ -43,8 +43,8 @@ export const NAMED_EXPORT = /^\s*export\s+(?:class|const|(?:async\s+)?function(?
  */
 export async function getSortDiff(input){
 	if(!input || !input.length) return null;
-	const unsorted = input.join("\n").replace(/\n*$/, "\n");
-	const sorted   = input.sort(sortn).join("\n").replace(/\n*$/, "\n");
+	const unsorted = input.join("\n").trimEnd();
+	const sorted   = input.sort(sortn).join("\n").trimEnd();
 	if(sorted === unsorted) return null;
 	writeFileSync(tmpFile, sorted, "utf8");
 	return "\n\n\x1B[32m+ expected \x1B[31m- actual\x1B[0m\n\n"
